@@ -5,7 +5,8 @@ const fps = 25;
 const frameCount = 125;
 const editorBuildQuery = new URL(document.currentScript.src).search;
 const defaults = Object.freeze({
-  title: 'РОССИЯ', logo: 'rtr-cyr', customSvg: '',
+  title: 'РОССИЯ', compressText: false, logo: 'rtr-cyr', customSvg: '',
+  jingle: defaultJingleId, customAudio: '', customAudioName: '', jingleStart: 0,
   blue: '#0054d8', red: '#ce0820', textColor: '#ffffff', markColor: '#ffffff',
   backgroundColor: '#101e38', lightColor: '#437aff', sound: true,
 });
@@ -64,12 +65,26 @@ const backdropBasis = backdropLights.map(([cx,cy,sx,sy]) => {
   });
 });
 const backdropCache = new Map();
+let backdropCacheColor = defaults.backgroundColor;
 const particleContext = element('particles').getContext('2d');
 
+function hexToRgb(hex) {
+  return hex.slice(1).match(/../g).map((value) => parseInt(value, 16));
+}
+
 function drawBackdrop(index) {
+  if (backdropCacheColor !== current.backgroundColor) {
+    backdropCache.clear();
+    backdropCacheColor = current.backgroundColor;
+  }
   if (!backdropCache.has(index)) {
     const coeffs = backdropTrack[index];
     const buffer = backdropPixels.data;
+    const isDefaultBg = current.backgroundColor === defaults.backgroundColor;
+    const targetBg = isDefaultBg ? null : hexToRgb(current.backgroundColor);
+    const defaultBg = isDefaultBg ? null : hexToRgb(defaults.backgroundColor);
+    const defaultLuma = isDefaultBg ? 0 : 0.2126 * defaultBg[0] + 0.7152 * defaultBg[1] + 0.0722 * defaultBg[2];
+    const targetLuma = isDefaultBg ? 0 : 0.2126 * targetBg[0] + 0.7152 * targetBg[1] + 0.0722 * targetBg[2];
     for (let i=0; i<buffer.length/4; i++) {
       let r=coeffs[0], g=coeffs[1], b=coeffs[2];
       for (let j=0; j<backdropBasis.length; j++) {
@@ -79,9 +94,22 @@ function drawBackdrop(index) {
         b += weight*coeffs[j*3+5];
       }
       const noise = ((Math.imul(i+1,169787) ^ Math.imul(index+1,917117)) >>> 11)%11/11-.5;
-      buffer[i*4] = r+noise;
-      buffer[i*4+1] = g+noise;
-      buffer[i*4+2] = b+noise;
+      if (isDefaultBg) {
+        buffer[i*4] = r+noise;
+        buffer[i*4+1] = g+noise;
+        buffer[i*4+2] = b+noise;
+      } else {
+        const pixelLuma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const delta = pixelLuma - defaultLuma;
+        // Preserve vignette and ambient modulation while honoring very dark or light custom backgrounds.
+        const shadeScale = targetLuma > 180 ? 0.35 : 0.75;
+        const gain = delta >= 0
+          ? delta * (1 - targetLuma / 320)
+          : delta * Math.min(1, targetLuma / Math.max(1, defaultLuma)) * shadeScale;
+        buffer[i*4] = targetBg[0] + gain + noise;
+        buffer[i*4+1] = targetBg[1] + gain + noise;
+        buffer[i*4+2] = targetBg[2] + gain + noise;
+      }
       buffer[i*4+3] = 255;
     }
     backdropCache.set(index,new ImageData(new Uint8ClampedArray(buffer),background.width,background.height));
@@ -91,11 +119,20 @@ function drawBackdrop(index) {
 
 function drawParticles(index) {
   particleContext.clearRect(0,0,960,540);
+  const isDefaultLight = current.lightColor === defaults.lightColor;
+  const [lr, lg, lb] = isDefaultLight ? [194, 215, 255] : hexToRgb(current.lightColor);
+  const coreRgb = isDefaultLight
+    ? '194,215,255'
+    : `${Math.round(lr + (255 - lr) * 0.55)},${Math.round(lg + (255 - lg) * 0.55)},${Math.round(lb + (255 - lb) * 0.55)}`;
+  const midRgb = isDefaultLight
+    ? '117,160,241'
+    : `${Math.round(lr + (255 - lr) * 0.22)},${Math.round(lg + (255 - lg) * 0.22)},${Math.round(lb + (255 - lb) * 0.22)}`;
+  const edgeRgb = isDefaultLight ? '108,155,255' : `${lr},${lg},${lb}`;
   for (const [x,y,radius,alpha] of sparkTrack[index] ?? []) {
     const glow = particleContext.createRadialGradient(x,y,0,x,y,radius);
-    glow.addColorStop(0,`rgba(194,215,255,${alpha})`);
-    glow.addColorStop(.42,`rgba(117,160,241,${alpha*.49})`);
-    glow.addColorStop(1,'rgba(108,155,255,0)');
+    glow.addColorStop(0,`rgba(${coreRgb},${alpha})`);
+    glow.addColorStop(.42,`rgba(${midRgb},${alpha*.49})`);
+    glow.addColorStop(1,`rgba(${edgeRgb},0)`);
     particleContext.fillStyle = glow;
     particleContext.fillRect(x-radius,y-radius,radius*2,radius*2);
   }
@@ -228,14 +265,13 @@ function drawOpticalProfile(target, profiles, rows, step, tint, clearEdge, xCoor
       }
       const left=Math.min(top.length-2,Math.floor(pos));
       const t=pos-left;
-      const material = clearEdge ? 0 : 1-Math.min(...top[left])/255;
-      for (let channel=0;channel<3;channel++) {
-        const upper=top[left][channel]*(1-t)+top[left+1][channel]*t;
-        const lower=bottom[left][channel]*(1-t)+bottom[left+1][channel]*t;
-        const component=upper*(1-yBlend)+lower*yBlend;
-        const weight = clearEdge ? component/255 : material;
-        data[level+channel]=component+tint[channel]*weight;
-      }
+      const c0=(top[left][0]*(1-t)+top[left+1][0]*t)*(1-yBlend)+(bottom[left][0]*(1-t)+bottom[left+1][0]*t)*yBlend;
+      const c1=(top[left][1]*(1-t)+top[left+1][1]*t)*(1-yBlend)+(bottom[left][1]*(1-t)+bottom[left+1][1]*t)*yBlend;
+      const c2=(top[left][2]*(1-t)+top[left+1][2]*t)*(1-yBlend)+(bottom[left][2]*(1-t)+bottom[left+1][2]*t)*yBlend;
+      const material = clearEdge ? 0 : 1-Math.min(c0,c1,c2)/255;
+      data[level]=c0+tint[0]*(clearEdge ? c0/255 : material);
+      data[level+1]=c1+tint[1]*(clearEdge ? c1/255 : material);
+      data[level+2]=c2+tint[2]*(clearEdge ? c2/255 : material);
       data[level+3]=clearEdge ? Math.round(255*Math.min(1,(offset+1)/3,(height-y)/4)) : 255;
     }
   }
@@ -282,6 +318,15 @@ function renderFrame(index) {
   element('time').value = uiSeconds(frame / fps);
 }
 
+function parseSvgLength(value) {
+  if (typeof value !== 'string') return NaN;
+  const match = value.trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(px|pt|pc|mm|cm|in)?$/i);
+  if (!match) return NaN;
+  const unitScale = {px: 1, pt: 96 / 72, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96};
+  const unit = (match[2] ?? 'px').toLowerCase();
+  return Number(match[1]) * unitScale[unit];
+}
+
 function checkSvg(source) {
   if (typeof source !== 'string' || !source.trim() || source.length > 400000) {
     throw new InterfaceError('uploadLimit');
@@ -292,8 +337,8 @@ function checkSvg(source) {
   if (!root.hasAttribute('xmlns')) root.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   const viewBox = root.getAttribute('viewBox')?.trim().split(/[ ,]+/).map(Number);
   if (!viewBox || viewBox.length !== 4 || viewBox.some((part) => !Number.isFinite(part)) || viewBox[2] <= 0 || viewBox[3] <= 0) {
-    const width = Number(root.getAttribute('width')?.replace(/px$/, ''));
-    const height = Number(root.getAttribute('height')?.replace(/px$/, ''));
+    const width = parseSvgLength(root.getAttribute('width'));
+    const height = parseSvgLength(root.getAttribute('height'));
     if (!(width > 0 && height > 0)) throw new InterfaceError('svgSize');
     root.setAttribute('viewBox', `0 0 ${width} ${height}`);
   }
@@ -310,9 +355,29 @@ function validate(input) {
     if (typeof input.title !== 'string' || input.title.length > 100) throw new InterfaceError('titleLimit');
     next.title = input.title;
   }
+  if (typeof input.compressText === 'boolean') next.compressText = input.compressText;
   if (input.logo != null) {
     if (input.logo !== 'custom' && !Object.hasOwn(builtinMarks, input.logo)) throw new InterfaceError('unknownEmblem');
     next.logo = input.logo;
+  }
+  if (input.jingle != null) {
+    if (input.jingle !== 'custom' && input.jingle !== 'none' && !Object.hasOwn(builtinJingles, input.jingle)) {
+      throw new InterfaceError('unknownJingle');
+    }
+    next.jingle = input.jingle;
+  }
+  if (input.customAudio != null && input.customAudio !== '') {
+    if (typeof input.customAudio !== 'string' || !/^data:(?:audio\/[a-z0-9.+-]+|application\/ogg);base64,/i.test(input.customAudio)) {
+      throw new InterfaceError('audioReadFailed');
+    }
+    next.customAudio = input.customAudio;
+  }
+  if (typeof input.customAudioName === 'string') next.customAudioName = input.customAudioName.slice(0, 120);
+  if (next.jingle === 'custom' && !next.customAudio) throw new InterfaceError('missingAudio');
+  if (input.jingleStart != null && input.jingleStart !== '') {
+    const startSec = Number(input.jingleStart);
+    if (!Number.isFinite(startSec) || startSec < 0 || startSec > 86400) throw new InterfaceError('invalidJingleStart');
+    next.jingleStart = startSec;
   }
   for (const key of colorKeys) {
     if (input[key] == null) continue;
@@ -326,6 +391,7 @@ function validate(input) {
 }
 
 const textMeasure = document.createElement('canvas').getContext('2d');
+const maxPlaqueWidth = 867;
 function fitWordmark() {
   textMeasure.font = '700 29px Russia';
   textMeasure.letterSpacing = '.522px';
@@ -335,13 +401,25 @@ function fitWordmark() {
   const leftPadding = 12.675;
   const rightPadding = 12.674;
   const referenceInk = referencePlaqueWidth-leftPadding-rightPadding;
-  const scaleX = referenceInk / Math.max(1,reference.actualBoundingBoxLeft+reference.actualBoundingBoxRight);
-  const scaleY = 22.488 / Math.max(1,reference.actualBoundingBoxAscent+reference.actualBoundingBoxDescent);
-  const inkWidth = Math.max(0,metrics.actualBoundingBoxLeft+metrics.actualBoundingBoxRight)*scaleX;
+  let scaleX = referenceInk / Math.max(1,reference.actualBoundingBoxLeft+reference.actualBoundingBoxRight);
+  let scaleY = 22.488 / Math.max(1,reference.actualBoundingBoxAscent+reference.actualBoundingBoxDescent);
+  let inkWidth = Math.max(0,metrics.actualBoundingBoxLeft+metrics.actualBoundingBoxRight)*scaleX;
   const textBaseline = (29+reference.fontBoundingBoxAscent-reference.fontBoundingBoxDescent)/2;
   const stockInkCenter = textBaseline+(reference.actualBoundingBoxDescent-reference.actualBoundingBoxAscent)/2;
+  let rawPlaqueWidth = leftPadding+inkWidth+rightPadding;
+  if (current.compressText && current.title !== defaults.title && rawPlaqueWidth > maxPlaqueWidth) {
+    const maxInk = maxPlaqueWidth - leftPadding - rightPadding;
+    const fitRatio = maxInk / Math.max(1, inkWidth);
+    // Condense horizontally first to preserve bumper height, then scale proportionally if still too wide.
+    const condense = Math.max(0.65, fitRatio);
+    const uniform = fitRatio / condense;
+    scaleX *= fitRatio;
+    scaleY *= uniform;
+    inkWidth = maxInk;
+    rawPlaqueWidth = maxPlaqueWidth;
+  }
   const verticalOffset = scaleY*(14.5-stockInkCenter);
-  plaqueWidth = current.title === defaults.title ? referencePlaqueWidth : leftPadding+inkWidth+rightPadding;
+  plaqueWidth = current.title === defaults.title ? referencePlaqueWidth : rawPlaqueWidth;
   stage.style.setProperty('--plaque-width', `${plaqueWidth}px`);
   wordmark.style.setProperty('--ink-left', `${leftPadding+metrics.actualBoundingBoxLeft*scaleX}px`);
   wordmark.style.transform = `translateY(calc(-50% + ${verticalOffset}px)) scale(${scaleX}, ${scaleY})`;
@@ -349,14 +427,59 @@ function fitWordmark() {
 
 let preparedMark;
 let outlineReady = Promise.resolve();
+let loadedAudioSource;
+
+function jingleLabel(id) {
+  if (id === 'none') return uiText('noSound');
+  if (id === 'custom') {
+    return current.customAudioName ? `${uiText('customAudio')} (${current.customAudioName})` : uiText('customAudio');
+  }
+  const entry = builtinJingles[id];
+  if (!entry) return id;
+  if (typeof entry.label === 'string') return entry.label;
+  return entry.label?.[interfaceLanguage] ?? entry.label?.ru ?? entry.label?.en ?? id;
+}
+
+function syncJingleOptions() {
+  const select = element('jingle');
+  const fragment = document.createDocumentFragment();
+  for (const id of Object.keys(builtinJingles)) {
+    const option = document.createElement('option');
+    option.value = id;
+    option.textContent = jingleLabel(id);
+    fragment.append(option);
+  }
+  const customOption = document.createElement('option');
+  customOption.value = 'custom';
+  customOption.textContent = jingleLabel('custom');
+  customOption.disabled = !current.customAudio;
+  fragment.append(customOption);
+  const noneOption = document.createElement('option');
+  noneOption.value = 'none';
+  noneOption.textContent = jingleLabel('none');
+  fragment.append(noneOption);
+  select.replaceChildren(fragment);
+  select.value = current.jingle;
+}
+
+function resolveAudioSource() {
+  if (current.jingle === 'none') return '';
+  if (current.jingle === 'custom') return current.customAudio;
+  return builtinJingles[current.jingle]?.preview ?? '';
+}
+
 function updateAppearance() {
   const svg = current.logo === 'custom' ? current.customSvg : builtinMarks[current.logo];
   const uri = `data:image/svg+xml,${encodeURIComponent(svg)}`;
   const image = `url("${uri}")`;
   if (preparedMark !== uri) {
     preparedMark = uri;
-    outlineReady = prepareLetterOutline(uri).then(() => drawLetters(frame));
-    outlineReady.catch(() => uiStatus('status', 'logoLoadFailed'));
+    outlineReady = prepareLetterOutline(uri)
+      .then(() => drawLetters(frame))
+      .catch(() => {
+        if (preparedMark === uri) preparedMark = '';
+        uiStatus('status', 'logoLoadFailed');
+      });
   }
   stage.style.setProperty('--mark-image', image);
   stage.style.setProperty('--mark-color', current.markColor);
@@ -368,21 +491,38 @@ function updateAppearance() {
   stage.style.setProperty('--cube-hot', isDefaultRed ? '#f01213' : `color-mix(in srgb,${current.red},#fff 21%)`);
   stage.style.setProperty('--cube-deep', isDefaultRed ? '#67060c' : `color-mix(in srgb,${current.red},#10040b 62%)`);
   stage.style.setProperty('--text', current.textColor);
-  element('backgroundTint').style.background = current.backgroundColor;
-  element('backgroundTint').style.opacity = current.backgroundColor === defaults.backgroundColor ? 0 : .82;
+  element('backgroundTint').style.opacity = 0;
   wordmark.textContent = current.title;
   wordmark.parentElement.classList.toggle('has-standard-wordmark', current.title === defaults.title);
   wordmark.style.transform = 'none';
   fitWordmark();
   renderFrame(frame);
-  audio.muted = !current.sound;
+  audio.muted = !current.sound || current.jingle === 'none';
+  if (!exporting) {
+    const nextAudioSource = resolveAudioSource();
+    if (loadedAudioSource !== nextAudioSource) {
+      loadedAudioSource = nextAudioSource;
+      if (!nextAudioSource) {
+        if (!audio.paused) audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      } else {
+        audio.src = nextAudioSource;
+        audio.load();
+      }
+    }
+  }
   element('logo').querySelector('[value=custom]').disabled = !current.customSvg;
+  syncJingleOptions();
+  element('jingleStart').disabled = current.jingle === 'none';
   return outlineReady;
 }
 
 function setSettings(props) {
   current = validate(props);
   for (const key of ['title', 'logo', ...colorKeys]) element(key).value = current[key];
+  element('compressText').checked = current.compressText;
+  element('jingleStart').value = String(current.jingleStart);
   element('sound').checked = current.sound;
   return updateAppearance();
 }
@@ -395,9 +535,25 @@ function stop() {
   element('play').setAttribute('aria-pressed', 'false');
 }
 
+function syncAudioPosition() {
+  if (!loadedAudioSource || current.jingle === 'none') {
+    if (!audio.paused) audio.pause();
+    return false;
+  }
+  const targetTime = Math.max(0, current.jingleStart + frame / fps);
+  if (audio.readyState > 0) {
+    if (Number.isFinite(audio.duration) && targetTime >= audio.duration) {
+      if (!audio.paused) audio.pause();
+      return false;
+    }
+    audio.currentTime = targetTime;
+  }
+  return true;
+}
+
 function seek(value) {
   renderFrame(value);
-  if (audio.readyState > 0) audio.currentTime = frame / fps;
+  syncAudioPosition();
 }
 
 function tick(now) {
@@ -419,8 +575,9 @@ function play() {
   start = performance.now() - frame*1000/fps;
   element('play').setAttribute('aria-label', uiText('pause'));
   element('play').setAttribute('aria-pressed', 'true');
-  audio.currentTime = frame/fps;
-  audio.play().catch(() => {});
+  if (syncAudioPosition()) {
+    audio.play().catch(() => {});
+  }
   activeAnimation = requestAnimationFrame(tick);
 }
 
@@ -437,22 +594,70 @@ element('position').addEventListener('input', (event) => {
   stop();
   seek(Number(event.currentTarget.value));
 });
+element('controls').addEventListener('submit', (event) => event.preventDefault());
 for (const key of ['title', 'logo', ...colorKeys]) {
   element(key).addEventListener('input', (event) => {
     current[key] = event.currentTarget.value;
+    clearDownload();
     updateAppearance();
   });
 }
+element('compressText').addEventListener('input', (event) => {
+  current.compressText = event.currentTarget.checked;
+  clearDownload();
+  updateAppearance();
+});
+element('jingle').addEventListener('change', (event) => {
+  current.jingle = event.currentTarget.value;
+  clearDownload();
+  updateAppearance();
+  if (running) {
+    if (syncAudioPosition()) audio.play().catch(() => {});
+  }
+});
+element('jingleStart').addEventListener('input', (event) => {
+  const raw = event.currentTarget.value.trim();
+  const parsed = raw === '' ? 0 : Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 86400) return;
+  current.jingleStart = parsed;
+  clearDownload();
+  if (running) {
+    if (syncAudioPosition()) audio.play().catch(() => {});
+  } else {
+    syncAudioPosition();
+  }
+});
 element('sound').addEventListener('input', (event) => {
   current.sound = event.currentTarget.checked;
-  audio.muted = !current.sound;
+  audio.muted = !current.sound || current.jingle === 'none';
+});
+element('uploadAudio').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 10 * 1024 * 1024) throw new InterfaceError('audioUploadLimit');
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    if (!/^data:(?:audio\/[a-z0-9.+-]+|application\/ogg);base64,/i.test(dataUrl)) {
+      throw new InterfaceError('audioReadFailed');
+    }
+    clearDownload();
+    await setSettings({...current, jingle: 'custom', customAudio: dataUrl, customAudioName: file.name, jingleStart: 0});
+    uiStatus('status', 'uploaded', file.name);
+  } catch (error) { uiErrorStatus('status', error, 'audioReadFailed'); }
+  event.target.value = '';
 });
 element('upload').addEventListener('change', async (event) => {
   const file = event.target.files[0];
   if (!file) return;
   try {
     if (file.size > 400000) throw new InterfaceError('uploadLimit');
-    setSettings({...current, customSvg: await file.text(), logo:'custom'});
+    clearDownload();
+    await setSettings({...current, customSvg: await file.text(), logo:'custom'});
     uiStatus('status', 'uploaded', file.name);
   } catch (error) { uiErrorStatus('status', error, 'svgReadFailed'); }
   event.target.value = '';
@@ -468,11 +673,16 @@ element('save').addEventListener('click', () => {
 element('open').addEventListener('change', async (event) => {
   const file = event.target.files[0];
   if (!file) return;
-  try { setSettings(JSON.parse(await file.text())); uiStatus('status', 'settingsLoaded'); }
+  try {
+    clearDownload();
+    await setSettings(JSON.parse(await file.text()));
+    uiStatus('status', 'settingsLoaded');
+  }
   catch (error) { uiErrorStatus('status', error, 'invalidSettings'); }
   event.target.value = '';
 });
 element('reset').addEventListener('click', () => {
+  clearDownload();
   setSettings(defaults);
   uiStatus('status', 'settingsReset');
 });
@@ -481,6 +691,17 @@ const exportButton = element('exportVideo');
 const exportFormat = element('exportFormat');
 const download = element('downloadVideo');
 let downloadedFormat;
+let activeExport;
+let downloadUrl;
+function clearDownload() {
+  if (downloadUrl) {
+    URL.revokeObjectURL(downloadUrl);
+    downloadUrl = undefined;
+  }
+  downloadedFormat = undefined;
+  download.removeAttribute('href');
+  download.hidden = true;
+}
 exportFormat.addEventListener('change', () => {
   element('exportExtension').textContent = exportFormat.selectedOptions[0].textContent;
   download.hidden = downloadedFormat !== exportFormat.value;
@@ -488,10 +709,9 @@ exportFormat.addEventListener('change', () => {
 document.addEventListener('interface-language', () => {
   element('play').setAttribute('aria-label', uiText(running ? 'pause' : 'play'));
   element('time').value = uiSeconds(frame / fps);
+  syncJingleOptions();
   if (downloadedFormat) download.download = `${uiText('exportFile')}.${downloadedFormat}`;
 });
-let activeExport;
-let downloadUrl;
 exportButton.addEventListener('click', async () => {
   if (activeExport) return;
   const settings = {...current};
@@ -556,6 +776,7 @@ window.rtrTemplate = {
     if (!document.fonts.check('700 29px Russia')) throw new InterfaceError('fontFailed');
     return updateAppearance();
   }),
+  jingles: builtinJingles,
   setSettings,
   renderFrame,
 };

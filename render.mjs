@@ -4,6 +4,7 @@ import {access, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import vm from 'node:vm';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const usage = `node render.mjs [настройки.json] [выход.mp4]
@@ -28,12 +29,23 @@ const [settingsFile, outputFile] = args;
 const output = resolve(outputFile ?? (singleFrame === null ? 'Рендер — РТР.mp4' : `Кадр ${singleFrame}.png`));
 const expectedExtension = singleFrame === null ? '.mp4' : '.png';
 if (!output.toLowerCase().endsWith(expectedExtension)) throw new Error(`Укажите выходной файл ${expectedExtension}.`);
+try {
+  await access(output);
+  throw new Error(`Файл уже существует: ${output}`);
+} catch (error) {
+  if (error?.code !== 'ENOENT') throw error;
+}
 const input = settingsFile && settingsFile !== '-' ? JSON.parse(await readFile(settingsFile, 'utf8')) : {};
 const chromeCandidates = process.env.CHROME_BIN ? [process.env.CHROME_BIN] : [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/Applications/Chromium.app/Contents/MacOS/Chromium',
   '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
   '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
 ];
 let chromeBinary;
 for (const candidate of chromeCandidates) {
@@ -69,9 +81,18 @@ function connect(child) {
       boundary = buffer.indexOf('\0');
     }
   });
+  child.stdio[4].on('error', terminate);
   child.stdio[3].on('error', terminate);
   child.on('error', terminate);
-  child.on('exit', (code, signal) => terminate(new Error(`Chrome завершился (${code ?? signal}).`)));
+  let stderr = '';
+  child.stderr?.setEncoding('utf8');
+  child.stderr?.on('data', (chunk) => {
+    if (stderr.length < 4000) stderr += chunk;
+  });
+  child.on('exit', (code, signal) => {
+    const tail = stderr.trim().split('\n').slice(-3).join(' | ');
+    terminate(new Error(`Chrome завершился (${code ?? signal})${tail ? `: ${tail}` : '.'}`));
+  });
   return (method, params = {}, sessionId) => {
     if (closed) return Promise.reject(closed);
     return new Promise((resolveRequest, reject) => {
@@ -85,11 +106,15 @@ function connect(child) {
 const temp = await mkdtemp(join(tmpdir(), 'rtr-render-'));
 let chrome;
 try {
-  chrome = spawn(chromeBinary, [
+  const chromeArgs = [
     '--headless', '--remote-debugging-pipe', '--no-first-run',
     '--no-default-browser-check', '--disable-background-networking', '--disable-extensions',
     '--allow-file-access-from-files', `--user-data-dir=${join(temp, 'chrome')}`,
-  ], {stdio:['ignore','ignore','ignore','pipe','pipe']});
+  ];
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    chromeArgs.push('--no-sandbox');
+  }
+  chrome = spawn(chromeBinary, chromeArgs, {stdio:['ignore','ignore','pipe','pipe','pipe']});
   const send = connect(chrome);
   const {targetId} = await send('Target.createTarget', {url:'about:blank'});
   const {sessionId} = await send('Target.attachToTarget', {targetId, flatten:true});
@@ -127,16 +152,47 @@ try {
       await writeFile(join(temp, `frame-${String(i).padStart(3,'0')}.png`), await capture(i));
       if ((i + 1) % 25 === 0) console.log(`${i+1}/125 кадров`);
     }
-    const hasSound = input.sound !== false;
-    // The render is clocked by the PNG sequence, so it always contains 125 frames.
+    const jingleRegistry = vm.runInNewContext(`${await readFile(join(directory, 'jingles.js'), 'utf8')}\n({builtinJingles, defaultJingleId});`, {});
+    const jingleId = input.jingle ?? jingleRegistry.defaultJingleId ?? 'rtr-classic';
+    const jingleStart = Number.isFinite(Number(input.jingleStart)) && Number(input.jingleStart) >= 0 ? Number(input.jingleStart) : 0;
+    const hasSound = input.sound !== false && jingleId !== 'none';
+    let audioInputPath = null;
+    if (hasSound) {
+      if (jingleId === 'custom') {
+        const match = typeof input.customAudio === 'string' && input.customAudio.match(/^data:(?:audio\/[a-z0-9.+-]+|application\/ogg);base64,(.+)$/i);
+        if (!match) throw new Error('В настройках отсутствует корректный пользовательский звук.');
+        audioInputPath = join(temp, 'custom-audio.bin');
+        await writeFile(audioInputPath, Buffer.from(match[1], 'base64'));
+      } else if (Object.hasOwn(jingleRegistry.builtinJingles, jingleId)) {
+        audioInputPath = resolve(directory, jingleRegistry.builtinJingles[jingleId].preview);
+      } else {
+        throw new Error(`Неизвестный джингл: ${jingleId}`);
+      }
+    }
+    // The render is clocked by the PNG sequence, so it always contains 125 frames (5 seconds).
+    const audioArgs = hasSound
+      ? [
+          ...(jingleStart > 0 ? ['-ss', String(jingleStart)] : []),
+          '-i', audioInputPath,
+          '-map', '0:v:0', '-map', '1:a:0',
+          '-af', 'apad=whole_dur=5',
+          '-ar', '48000', '-ac', '2',
+          '-c:a', 'aac', '-b:a', '192k',
+        ]
+      : ['-map', '0:v:0'];
     const encode = spawn(process.env.FFMPEG_BIN ?? 'ffmpeg', [
       '-hide_banner','-loglevel','error','-nostdin','-n','-framerate','25','-i',join(temp,'frame-%03d.png'),
-      ...(hasSound ? ['-i',join(directory,'assets','sound-dual-mono.wav'),'-map','0:v:0','-map','1:a:0','-c:a','aac','-b:a','192k'] : ['-map','0:v:0']),
+      ...audioArgs,
       '-t','5','-frames:v','125','-vf','scale=out_color_matrix=bt709,format=yuv420p',
       '-c:v','libx264','-crf','13','-preset','medium','-colorspace','bt709','-color_trc','bt709','-color_primaries','bt709',
       '-movflags','+faststart', output,
     ], {stdio:'inherit'});
-    const [code] = await once(encode, 'exit');
+    const [code] = await Promise.race([
+      once(encode, 'exit'),
+      once(encode, 'error').then(([err]) => {
+        throw new Error(err?.code === 'ENOENT' ? 'FFmpeg не найден. Установите ffmpeg или укажите FFMPEG_BIN.' : err.message);
+      }),
+    ]);
     if (code !== 0) throw new Error('FFmpeg не смог сохранить MP4.');
   }
   console.log(output);

@@ -10,17 +10,60 @@ const cornerY = [0,0,1,1];
 let letterOutline = [];
 let lastOutlineRequest = 0;
 
+function parseSvgViewBox(svgText) {
+  const match = svgText.match(/viewBox\s*=\s*["']([^"']+)["']/i);
+  if (!match) return null;
+  const parts = match[1].trim().split(/[ ,]+/).map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n)) || parts[2] <= 0 || parts[3] <= 0) return null;
+  return [parts[2], parts[3]];
+}
+
+function sizedSvgUri(svgText, width, height) {
+  const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (root.localName !== 'svg' || doc.querySelector('parsererror')) return null;
+  root.setAttribute('width', String(width));
+  root.setAttribute('height', String(height));
+  return `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(root))}`;
+}
+
 async function prepareLetterOutline(url) {
   const request = ++lastOutlineRequest;
-  const bitmap = new Image();
-  bitmap.src = url;
-  await bitmap.decode();
-  if (request !== lastOutlineRequest) return;
   const size = 448;
+  const inner = size - 2;
+  let drawX = 1;
+  let drawY = 1;
+  let drawW = inner;
+  let drawH = inner;
+  let rasterUrl = url;
+
+  if (url.startsWith('data:image/svg+xml,')) {
+    const svgText = decodeURIComponent(url.slice('data:image/svg+xml,'.length));
+    const viewBox = parseSvgViewBox(svgText);
+    if (viewBox) {
+      const [vbW, vbH] = viewBox;
+      const scale = inner / Math.max(vbW, vbH);
+      drawW = Math.max(1, vbW * scale);
+      drawH = Math.max(1, vbH * scale);
+      drawX = 1 + (inner - drawW) / 2;
+      drawY = 1 + (inner - drawH) / 2;
+      rasterUrl = sizedSvgUri(svgText, Math.ceil(drawW), Math.ceil(drawH)) ?? url;
+    }
+  }
+
+  const bitmap = new Image();
+  bitmap.src = rasterUrl;
+  try {
+    await bitmap.decode();
+  } catch (error) {
+    if (request === lastOutlineRequest) letterOutline = [];
+    throw error;
+  }
+  if (request !== lastOutlineRequest) return;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const painter = canvas.getContext('2d',{willReadFrequently:true});
-  painter.drawImage(bitmap,1,1,size-2,size-2);
+  painter.drawImage(bitmap, drawX, drawY, drawW, drawH);
   const data = painter.getImageData(0,0,size,size).data;
   const outline = [];
   for (let y=0;y<size-1;y++) {

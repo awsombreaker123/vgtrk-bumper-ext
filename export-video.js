@@ -1,6 +1,7 @@
 import {
-  BufferSource, BufferTarget, CanvasSource, EncodedAudioPacketSource,
-  EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, OGG, Output, WebMOutputFormat, canEncodeVideo,
+  AudioBufferSource, BufferSource, BufferTarget, CanvasSource, EncodedAudioPacketSource,
+  EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, OGG, Output, WebMOutputFormat,
+  canEncodeVideo, getFirstEncodableAudioCodec,
 } from './vendor/mediabunny.min.mjs';
 
 const width = 1920;
@@ -101,16 +102,114 @@ async function copyPackets(track, source, signal, trimPrimingFromDuration = fals
   source.close();
 }
 
-async function writeVideoFile(format, video, soundtrack, audioCodec, writeVideo, signal) {
+async function decodeFittedAudioBuffer(arrayBuffer, startSeconds) {
+  const sampleRate = 48000;
+  const targetFrames = Math.round(duration * sampleRate);
+  const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (!AudioCtx || !globalThis.OfflineAudioContext) throw new ExportError('exportAudio');
+  const audioCtx = new AudioCtx();
+  let decoded;
+  try {
+    decoded = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+  } catch {
+    throw new ExportError('exportAudio');
+  } finally {
+    await audioCtx.close().catch(() => {});
+  }
+  const offline = new OfflineAudioContext(2, targetFrames, sampleRate);
+  const offset = Math.max(0, Number(startSeconds) || 0);
+  if (offset < decoded.duration) {
+    const source = offline.createBufferSource();
+    source.buffer = decoded;
+    const available = decoded.duration - offset;
+    const playLen = Math.min(duration, available);
+    const gain = offline.createGain();
+    if (available > duration) {
+      gain.gain.setValueAtTime(1, Math.max(0, duration - 0.005));
+      gain.gain.linearRampToValueAtTime(0, duration);
+    }
+    source.connect(gain);
+    gain.connect(offline.destination);
+    source.start(0, offset, playLen);
+  }
+  return await offline.startRendering();
+}
+
+async function prepareExportAudio(settings, jingles, webm, signal) {
+  const jingleId = settings?.jingle ?? 'rtr-classic';
+  if (jingleId === 'none') return {kind: 'none', dispose() {}};
+  const startSeconds = Math.max(0, Number(settings?.jingleStart) || 0);
+  const entry = jingles && Object.hasOwn(jingles, jingleId) ? jingles[jingleId] : null;
+
+  // Fast path: pre-encoded 5-second asset with zero start offset (no re-encoding).
+  const preencodedPath = entry ? (webm ? entry.webm : entry.mp4) : null;
+  if (preencodedPath && startSeconds === 0) {
+    const audioBytes = await fetchAsset(preencodedPath, signal).then(response => response.arrayBuffer());
+    signal.throwIfAborted();
+    const audioInput = new Input({formats: [webm ? OGG : MP4], source: new BufferSource(audioBytes)});
+    const soundtrack = await audioInput.getPrimaryAudioTrack();
+    const expectedCodec = webm ? 'opus' : 'aac';
+    if (!soundtrack || await soundtrack.getCodec() !== expectedCodec) {
+      audioInput.dispose();
+      throw new ExportError('exportAudio');
+    }
+    return {
+      kind: 'packets',
+      track: soundtrack,
+      codec: expectedCodec,
+      dispose: () => audioInput.dispose(),
+    };
+  }
+
+  // Generic path: built-in single-file jingle, shifted start offset, or uploaded custom audio.
+  let rawBytes;
+  if (jingleId === 'custom') {
+    if (!settings?.customAudio) throw new ExportError('exportAudio');
+    const response = await fetch(settings.customAudio, {signal});
+    if (!response.ok) throw new ExportError('exportAudio');
+    rawBytes = await response.arrayBuffer();
+  } else if (entry?.preview) {
+    rawBytes = await fetchAsset(entry.preview, signal).then(response => response.arrayBuffer());
+  } else {
+    throw new ExportError('exportAudio');
+  }
+  signal.throwIfAborted();
+  const fittedBuffer = await decodeFittedAudioBuffer(rawBytes, startSeconds);
+  signal.throwIfAborted();
+  const candidates = webm ? ['opus', 'vorbis'] : ['aac', 'opus', 'pcm-s16'];
+  const codec = await getFirstEncodableAudioCodec(candidates, {
+    numberOfChannels: fittedBuffer.numberOfChannels,
+    sampleRate: fittedBuffer.sampleRate,
+    bitrate: 192_000,
+  });
+  if (!codec) throw new ExportError('exportAudioCodec');
+  return {kind: 'buffer', buffer: fittedBuffer, codec, dispose() {}};
+}
+
+async function writeVideoFile(format, video, audioSpec, writeVideo, signal) {
   const target = new BufferTarget();
   const output = new Output({format, target});
-  const sound = new EncodedAudioPacketSource(audioCodec);
   output.addVideoTrack(video, {frameRate: fps});
-  output.addAudioTrack(sound);
+  let soundSource = null;
+  if (audioSpec.kind === 'packets') {
+    soundSource = new EncodedAudioPacketSource(audioSpec.codec);
+    output.addAudioTrack(soundSource);
+  } else if (audioSpec.kind === 'buffer') {
+    const audioConfig = audioSpec.codec.startsWith('pcm-')
+      ? {codec: audioSpec.codec}
+      : {codec: audioSpec.codec, bitrate: 192_000};
+    soundSource = new AudioBufferSource(audioConfig);
+    output.addAudioTrack(soundSource);
+  }
 
   try {
     await output.start();
-    await copyPackets(soundtrack, sound, signal, audioCodec === 'opus');
+    if (audioSpec.kind === 'packets') {
+      await copyPackets(audioSpec.track, soundSource, signal, audioSpec.codec === 'opus');
+    } else if (audioSpec.kind === 'buffer') {
+      await soundSource.add(audioSpec.buffer);
+      soundSource.close();
+    }
     await writeVideo();
     signal.throwIfAborted();
     video.close();
@@ -144,7 +243,7 @@ async function loadSoftwareEncoder(signal) {
   return globalThis.HME.createH264MP4Encoder();
 }
 
-async function encodeInSoftware(canvas, renderFrames, soundtrack, signal) {
+async function encodeInSoftware(canvas, renderFrames, audioSpec, signal) {
   const encoder = await loadSoftwareEncoder(signal);
   let encodedVideo;
   try {
@@ -164,21 +263,21 @@ async function encodeInSoftware(canvas, renderFrames, soundtrack, signal) {
     const track = await input.getPrimaryVideoTrack();
     if (!track || await track.getCodec() !== 'avc') throw new ExportError('exportCodec');
     const video = new EncodedVideoPacketSource('avc');
-    return await writeVideoFile(new Mp4OutputFormat({fastStart: 'in-memory'}), video, soundtrack, 'aac',
+    return await writeVideoFile(new Mp4OutputFormat({fastStart: 'in-memory'}), video, audioSpec,
       () => copyPackets(track, video, signal), signal);
   } finally {
     input.dispose();
   }
 }
 
-async function encodeWebm(canvas, renderFrames, soundtrack, signal, onRetry) {
+async function encodeWebm(canvas, renderFrames, audioSpec, signal, onRetry) {
   const config = {width, height, frameRate: fps, bitrate: 10_000_000};
   for (const codec of ['vp9', 'vp8']) {
     signal.throwIfAborted();
     if (!await canEncodeVideo(codec, config)) continue;
     try {
       const video = new CanvasSource(canvas, {codec, bitrate: config.bitrate, keyFrameInterval: 1});
-      return await writeVideoFile(new WebMOutputFormat(), video, soundtrack, 'opus',
+      return await writeVideoFile(new WebMOutputFormat(), video, audioSpec,
         () => renderFrames(frame => video.add(frame / fps, 1 / fps, {keyFrame: frame % fps === 0})), signal);
     } catch (error) {
       signal.throwIfAborted();
@@ -202,19 +301,17 @@ export async function exportVideo(settings, {format, signal, onProgress, onFallb
   iframe.title = 'Export scene';
   iframe.setAttribute('aria-hidden', 'true');
   iframe.tabIndex = -1;
-  let audioInput;
+  let audioSpec;
   const webm = format === 'webm';
 
   try {
-    const [renderer, stylesheet, audio] = await Promise.all([
+    const [renderer, stylesheet] = await Promise.all([
       prepareRenderer(iframe, settings, signal),
       captureStyle(signal),
-      fetchAsset(webm ? 'assets/soundtrack.opus' : 'assets/soundtrack.m4a', signal).then(response => response.arrayBuffer()),
     ]);
     signal.throwIfAborted();
-    audioInput = new Input({formats: [webm ? OGG : MP4], source: new BufferSource(audio)});
-    const soundtrack = await audioInput.getPrimaryAudioTrack();
-    if (!soundtrack || await soundtrack.getCodec() !== (webm ? 'opus' : 'aac')) throw new ExportError('exportAudio');
+    audioSpec = await prepareExportAudio(settings, renderer.jingles, webm, signal);
+    signal.throwIfAborted();
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -236,12 +333,12 @@ export async function exportVideo(settings, {format, signal, onProgress, onFallb
       }
     };
 
-    if (webm) return await encodeWebm(canvas, renderFrames, soundtrack, signal, onRetry);
+    if (webm) return await encodeWebm(canvas, renderFrames, audioSpec, signal, onRetry);
 
     try {
       if (globalThis.VideoEncoder && await canEncodeVideo('avc', {width, height, frameRate: fps, bitrate})) {
         const video = new CanvasSource(canvas, {codec: 'avc', bitrate, keyFrameInterval: 1});
-        return await writeVideoFile(new Mp4OutputFormat({fastStart: 'in-memory'}), video, soundtrack, 'aac', () => renderFrames(
+        return await writeVideoFile(new Mp4OutputFormat({fastStart: 'in-memory'}), video, audioSpec, () => renderFrames(
           frame => video.add(frame / fps, 1 / fps, {keyFrame: frame % fps === 0}),
         ), signal);
       }
@@ -253,7 +350,7 @@ export async function exportVideo(settings, {format, signal, onProgress, onFallb
     signal.throwIfAborted();
     onFallback?.();
     try {
-      return await encodeInSoftware(canvas, renderFrames, soundtrack, signal);
+      return await encodeInSoftware(canvas, renderFrames, audioSpec, signal);
     } catch (error) {
       signal.throwIfAborted();
       if (error.interfaceMessage) throw error;
@@ -261,7 +358,7 @@ export async function exportVideo(settings, {format, signal, onProgress, onFallb
       throw new ExportError('exportCodec');
     }
   } finally {
-    audioInput?.dispose();
+    audioSpec?.dispose();
     iframe.remove();
   }
 }

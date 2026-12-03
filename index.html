@@ -7,6 +7,7 @@
 <title>Заставка РТР — редактор</title>
 <link rel="stylesheet" href="style.css">
 <script src="logos.js" defer></script>
+<script src="jingles.js" defer></script>
 <script src="motion.js" defer></script>
 <script src="logo-light.js" defer></script>
 <script src="cube-camera.js" defer></script>
@@ -116,6 +117,7 @@
       <section class="panel-section">
       <div class="panel-heading"><h2 data-i18n="content">Содержание</h2><button type="button" id="reset" class="reset-button" data-i18n="reset">Сбросить</button></div>
       <label class="field"><span data-i18n="titleLabel">Текст синей плашки</span> <input id="title" type="text" maxlength="100" value="РОССИЯ" autocomplete="off" spellcheck="false"></label>
+      <label class="checkbox-field"><input id="compressText" type="checkbox"> <span data-i18n="compressText">Сжимать текст</span></label>
       <label class="field"><span data-i18n="emblem">Векторная эмблема</span> <select id="logo">
         <option value="1">1</option>
         <option value="2">2</option>
@@ -128,6 +130,14 @@
       <div class="file-control">
         <input class="file-overlay" id="upload" type="file" accept=".svg,image/svg+xml" aria-label="Загрузить свой SVG" data-i18n-aria="uploadSvg">
         <label class="button" for="upload" data-i18n="uploadSvg">Загрузить свой SVG</label>
+      </div>
+      <label class="field field-spaced"><span data-i18n="jingle">Джингл</span> <select id="jingle"></select></label>
+      <div class="jingle-controls">
+        <div class="file-control">
+          <input class="file-overlay" id="uploadAudio" type="file" accept="audio/*" aria-label="Загрузить свой звук" data-i18n-aria="uploadAudio">
+          <label class="button" for="uploadAudio" data-i18n="uploadAudio">Загрузить свой звук</label>
+        </div>
+        <label class="offset-field" title="С какой секунды брать 5-секундный фрагмент" data-i18n-title="jingleStartHint"><span data-i18n="jingleStart">Старт (с)</span> <input id="jingleStart" type="number" min="0" step="0.1" value="0"></label>
       </div>
       </section>
       <section class="panel-section">

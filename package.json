@@ -2,6 +2,9 @@
   "name": "vgtrk-bumper",
   "version": "1.0.0",
   "private": true,
+  "scripts": {
+    "build:vendor": "node -e \"const fs=require('fs');fs.mkdirSync('vendor',{recursive:true});fs.copyFileSync('node_modules/mediabunny/dist/bundles/mediabunny.min.mjs','vendor/mediabunny.min.mjs');fs.copyFileSync('node_modules/h264-mp4-encoder/embuild/dist/h264-mp4-encoder.web.js','vendor/h264-mp4-encoder.web.js');\""
+  },
   "dependencies": {
     "h264-mp4-encoder": "1.0.12",
     "mediabunny": "1.64.0"

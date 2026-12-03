@@ -134,7 +134,7 @@ const innerShoulders = {
   13:{x:136,width:7,top:.43,bottom:.51},
 };
 
-function drawInnerCube(scene, frame) {
+function drawInnerCube(scene, frame, accurateColor = true) {
   if (!scene?.innerFaces.length) return '';
   const path = scene.innerFaces.map(face=>face.path).join('');
   const opacity = [.91,.88,.79,.64,.52,.47,.46][frame-7];
@@ -144,7 +144,7 @@ function drawInnerCube(scene, frame) {
   const {x,width,top,bottom} = shoulder;
   const [,topY,,bottomY] = innerOpticalWindow[frame];
   const height = bottomY-topY;
-  const light = '#f5aaa0';
+  const light = accurateColor ? '#f5aaa0' : 'color-mix(in srgb, var(--red) 45%, #ffffff)';
   return `<defs>
     <clipPath id="innerCubeClip"><path d="${path}"/></clipPath>
     <linearGradient id="innerLightFalloff" x1="0" y1="0" x2="1" y2="0">
@@ -208,7 +208,7 @@ function drawCube(svg, frame, accurateColor) {
     return `<path d="${path}" fill="url(#${material})"/>`
       + (facing ? `<path d="${path}" fill="url(#cubeFrontal)" opacity="${facing}"/>` : '');
   });
-  const inner = drawInnerCube(scene, frame);
+  const inner = drawInnerCube(scene, frame, accurateColor);
   let frontGlints = '';
   if (scene && frame>=13 && frame<=20) {
     const front = scene.art.find(face=>face.n[0]===1);
@@ -260,8 +260,12 @@ function drawCube(svg, frame, accurateColor) {
     correction ? `${r} 0 0 0 ${rb} 0 ${g} 0 0 ${gb} 0 0 ${b} 0 ${bb} 0 0 0 1 0`
       : '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0');
   svg.querySelector('#cubeClip').innerHTML = shapes.map((path) => `<path d="${path}"/>`).join('');
+  const ghostFill = ghost
+    ? (accurateColor ? `rgb(${ghost.slice(5).join(' ')})` : 'color-mix(in srgb, var(--red) 24%, #09090d)')
+    : '';
   const shell = ghost ? `<rect x="${ghost[1]}" y="${ghost[2]}" width="${ghost[3]-ghost[1]}" height="${ghost[4]-ghost[2]}" rx=".9"
-    fill="rgb(${ghost.slice(5).join(' ')})" opacity="${frame===9 ? .42 : .60}" filter="url(#optics7)"/>` : '';
+    fill="${ghostFill}" opacity="${frame===9 ? .42 : .60}" filter="url(#optics7)"/>` : '';
+  const frame6Shade = accurateColor ? '#2c070f' : 'color-mix(in srgb, var(--red) 22%, #07070b)';
   const material = [
     ...surfaces,
     inner,
@@ -270,7 +274,7 @@ function drawCube(svg, frame, accurateColor) {
     `<g clip-path="url(#cubeClip)">${frame === 7 ? frame7Reflections : specular.join('')+seam}</g>`,
   ].join('');
   svg.querySelector('#cubeDrawing').innerHTML = [
-    ...(frame === 6 ? ['<path d="M250 0H320V180L293 161L259 72Z" fill="#2c070f" opacity=".29"/>'] : []),
+    ...(frame === 6 ? [`<path d="M250 0H320V180L293 161L259 72Z" fill="${frame6Shade}" opacity=".29"/>`] : []),
     shell,
     `<g transform="translate(${dx/3} ${dy/3}) scale(${sx} ${sy})"${frame<19 ? ' filter="url(#cubeMaterialColor)"' : ''}>${material}</g>`,
     `<g clip-path="url(#cubeClip)">${frontGlints}${localSpecular.join('')}</g>`,
