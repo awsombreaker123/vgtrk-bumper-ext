@@ -28,7 +28,7 @@ async function fetchAsset(path, signal) {
   return response;
 }
 
-async function captureStyle(signal) {
+async function captureStyle(signal, settings) {
   const [stylesheet, font] = await Promise.all([
     fetchAsset('style.css', signal).then(response => response.text()),
     fetchAsset('assets/Russia-Bold.ttf', signal).then(response => response.blob()),
@@ -39,7 +39,14 @@ async function captureStyle(signal) {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(font);
   });
-  return stylesheet.replace('assets/Russia-Bold.ttf', fontUrl);
+  let embedded = stylesheet.replace('assets/Russia-Bold.ttf', fontUrl);
+  const customFont = settings?.customFont;
+  if (customFont && /^[a-zA-Z0-9_-]{1,48}$/.test(customFont.family)
+    && ['font/ttf', 'font/otf', 'font/woff', 'font/woff2'].includes(customFont.mime)
+    && /^[A-Za-z0-9+/]+={0,2}$/.test(customFont.data)) {
+    embedded += `\n@font-face{font-family:"${customFont.family}";src:url("data:${customFont.mime};base64,${customFont.data}");font-weight:100 900;font-display:block}\n`;
+  }
+  return embedded;
 }
 
 async function prepareRenderer(iframe, settings, signal) {
@@ -54,6 +61,7 @@ async function prepareRenderer(iframe, settings, signal) {
   if (!renderer) throw new ExportError('exportSceneFailed');
   await renderer.ready;
   await renderer.setSettings(settings);
+  await iframe.contentDocument.fonts?.ready;
   return renderer;
 }
 
@@ -307,7 +315,7 @@ export async function exportVideo(settings, {format, signal, onProgress, onFallb
   try {
     const [renderer, stylesheet] = await Promise.all([
       prepareRenderer(iframe, settings, signal),
-      captureStyle(signal),
+      captureStyle(signal, settings),
     ]);
     signal.throwIfAborted();
     audioSpec = await prepareExportAudio(settings, renderer.jingles, webm, signal);

@@ -13,7 +13,7 @@ let lastOutlineRequest = 0;
 function parseSvgViewBox(svgText) {
   const match = svgText.match(/viewBox\s*=\s*["']([^"']+)["']/i);
   if (!match) return null;
-  const parts = match[1].trim().split(/[ ,]+/).map(Number);
+  const parts = match[1].trim().split(/[\s,]+/).map(Number);
   if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n)) || parts[2] <= 0 || parts[3] <= 0) return null;
   return [parts[2], parts[3]];
 }

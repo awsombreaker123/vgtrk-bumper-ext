@@ -145,34 +145,62 @@ input, progress { accent-color: var(--accent); }
 .plaque{position:relative;width:var(--plaque-width,135px);height:42px;overflow:hidden;border-radius:.65px;
   background:linear-gradient(180deg,#00154921,#105c8c0c 45%,#06185852 53%,#000d5470 92%,#0317587b),var(--blue);
   box-shadow:inset 0 .55px .92px #b4e4ef72,inset 0 -.5px 1px #03084a86}
+/* Custom panel colours use neutral shading instead of the measured blue optics. */
+.custom-blue .plaque{background:linear-gradient(180deg,#00000021,#ffffff0c 45%,#00000052 53%,#00000070 92%,#0000007b),var(--blue);
+  box-shadow:inset 0 .55px .92px #ffffff5c,inset 0 -.5px 1px #00000086}
 #plaqueLight{position:absolute;inset:0;width:100%;height:42px}
 #wordmark{position:absolute;top:50%;left:calc(var(--ink-left,13.5px) + var(--word-offset,0px));white-space:pre;display:block;color:var(--text);font:700 29px/1 Russia,sans-serif;transform-origin:left center;letter-spacing:.018em;text-shadow:0 .3px .65px #c8f1ff58}
+.custom-blue #wordmark{text-shadow:0 .3px .65px color-mix(in srgb,var(--text) 30%,transparent)}
 .standard-wordmark{position:absolute;top:0;left:var(--word-offset,0px);width:135px;height:42px;fill:var(--text);display:none;filter:drop-shadow(0 .25px .41px #c8f1ff56)}
+.custom-blue .standard-wordmark{filter:drop-shadow(0 .25px .41px color-mix(in srgb,var(--text) 30%,transparent))}
 .has-standard-wordmark #wordmark{visibility:hidden}
 .has-standard-wordmark .standard-wordmark{display:block}
 .cube .body-light{stop-color:var(--cube-light)}
 .cube .body-mid{stop-color:var(--cube-mid)}
-.cube .body-rim{stop-color:color-mix(in srgb,var(--cube-mid),#29030e 39%)}
+.cube .body-rim{stop-color:color-mix(in srgb,var(--cube-mid),var(--tone-rim) 39%)}
 .cube .body-deep{stop-color:var(--cube-deep)}
 .cube .body-hot{stop-color:var(--cube-hot)}
 .letter-frame{position:absolute;inset:0;pointer-events:none}
 .projected,.optical-image{position:absolute;top:0;left:0;width:1100px;height:1100px;transform-origin:0 0;pointer-events:none}
 .optical-window{position:absolute;inset:0;pointer-events:none}
 .optical-image.falloff{mask-image:linear-gradient(to right,black 30%,#000a 74%,#0003 100%)}
-.optical-image .mark{background:color-mix(in srgb,var(--mark-color),#ffc4bc 35%)}
+.optical-image .mark{background:color-mix(in srgb,var(--mark-color),var(--tone-optical) 35%)}
 .mark{position:absolute;inset:0;mask:var(--mark-image) center/100% 100% no-repeat}
 .mark{background:var(--mark-color)}
 .projected .mark{background:linear-gradient(103deg,color-mix(in srgb,var(--mark-color),#aaa59f var(--face-tint,20%)),color-mix(in srgb,var(--mark-color),#b0aca6 var(--face-tint,20%)) 46%,color-mix(in srgb,var(--mark-color),#ddd1c8 var(--face-tint,20%)))}
 .projected.near-reflection .mark{background:linear-gradient(102deg,color-mix(in srgb,var(--mark-color),#849099 47%),var(--mark-color) 74%)}
 .letter-walls{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.stage{--wall-deep:color-mix(in srgb,var(--red),#1e0409 72%);
-  --wall-red:color-mix(in srgb,var(--red),#880211 60%);
-  --wall-warm:color-mix(in srgb,var(--red),#e3a66d 68%);
-  --wall-light:color-mix(in srgb,var(--mark-color),#a8492c 49%);
-  --wall-glint:color-mix(in srgb,var(--mark-color),#e5ab72 45%)}
+/* Cube optics tones: measured hex for the stock red, rebuilt from var(--red) by editor.js otherwise. */
+.stage{--tone-rim:#29030e;--tone-seam:#840c17;--tone-seam-a:#f4cdc7;--tone-seam-c:#f9dcdb;
+  --tone-wall-deep:#1e0409;--tone-wall-red:#880211;--tone-wall-warm:#e3a66d;--tone-wall-light:#a8492c;--tone-wall-glint:#e5ab72;
+  --tone-optical:#ffc4bc;--tone-inner:#ffd1bd;--tone-soft-a:#fff7e6;--tone-soft-b:#ffb29d;--tone-soft-c:#f3bdbb;
+  --tone-warm-a:#9d9ca5;--tone-warm-b:#c7a7a3;--tone-warm-c:#eea494;--tone-glass-a:#c3acb1;--tone-glass-b:#fff2e3;
+  --tone-strip-a:#dbd8dc;--tone-strip-b:#ecd6cc;--tone-strip-c:#e6a693;--tone-curve:#f8c0b0;
+  --tone-gloss-a:#ffdfcf;--tone-gloss-b:#ffc1ad;--tone-gloss-c:#e5b5b0}
+.stage{--wall-deep:color-mix(in srgb,var(--red),var(--tone-wall-deep) 72%);
+  --wall-red:color-mix(in srgb,var(--red),var(--tone-wall-red) 60%);
+  --wall-warm:color-mix(in srgb,var(--red),var(--tone-wall-warm) 68%);
+  --wall-light:color-mix(in srgb,var(--mark-color),var(--tone-wall-light) 49%);
+  --wall-glint:color-mix(in srgb,var(--mark-color),var(--tone-wall-glint) 45%)}
 .logo-bloom{position:absolute;left:0;top:286.5px;width:960px;height:37px;pointer-events:none;mix-blend-mode:screen}
 .projected.planar-artwork .mark{background:var(--artwork-light)}
 html.export,html.export body,html.export main,html.export .workspace,html.export .viewer,html.export .preview-area,html.export .viewport{width:1920px;height:1080px;max-width:none;max-height:none;overflow:hidden;margin:0;padding:0;border:0;border-radius:0;box-shadow:none;display:block}
 html.export header,html.export .intro,html.export form,html.export .viewer-top,html.export .transport{display:none}
 
 .export-spec select { width: auto; min-width: 86px; padding: 3px 6px; font-size: 13px; }
+
+/* Title font controls. */
+.type-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-bottom: 12px; }
+.type-grid .field { margin-bottom: 0; }
+.type-grid input[type=number] {
+  width: 100%; border: 1px solid #3b3b42; border-radius: 4px; color: #efefed;
+  background: #202023; padding: 6px 8px; font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.font-list { display: grid; gap: 6px; margin-top: 10px; }
+.font-list:empty { display: none; }
+.font-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid #2c2c31; border-radius: 4px; background: #1d1d20; }
+.font-meta { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.font-name { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-sample { font-size: 17px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-row button { flex: none; width: 26px; height: 26px; padding: 0; font-size: 15px; line-height: 1; color: var(--muted); }
+.font-hint { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }

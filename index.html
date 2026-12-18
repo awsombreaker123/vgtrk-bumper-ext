@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#141416">
-<title>Заставка РТР — редактор</title>
+<title>Заставка Планета-РТР — редактор</title>
 <link rel="stylesheet" href="style.css">
 <script src="logos.js" defer></script>
 <script src="jingles.js" defer></script>
@@ -62,16 +62,16 @@
                 <stop class="body-mid"/><stop class="body-rim" offset=".63"/><stop class="body-deep" offset="1"/>
               </radialGradient>
               <linearGradient id="cubeInner" x2=".8" y2="1">
-                <stop stop-color="#ffd1bd" stop-opacity=".29"/><stop class="body-hot" offset=".63" stop-opacity=".65"/><stop class="body-light" offset="1" stop-opacity=".68"/>
+                <stop style="stop-color:var(--tone-inner)" stop-opacity=".29"/><stop class="body-hot" offset=".63" stop-opacity=".65"/><stop class="body-light" offset="1" stop-opacity=".68"/>
               </linearGradient>
               <linearGradient id="specSoft" x1="0" y1="0" x2=".95" y2=".87">
-                <stop stop-color="#fff7e6" stop-opacity=".46"/><stop stop-color="#ffb29d" offset=".6" stop-opacity=".57"/><stop stop-color="#f3bdbb" offset="1" stop-opacity=".32"/>
+                <stop style="stop-color:var(--tone-soft-a)" stop-opacity=".46"/><stop style="stop-color:var(--tone-soft-b)" offset=".6" stop-opacity=".57"/><stop style="stop-color:var(--tone-soft-c)" offset="1" stop-opacity=".32"/>
               </linearGradient>
               <linearGradient id="specWarm" x1="0" y1=".7" x2="1" y2=".24">
-                <stop stop-color="#9d9ca5" stop-opacity=".91"/><stop stop-color="#c7a7a3" offset=".5" stop-opacity=".66"/><stop stop-color="#eea494" offset="1" stop-opacity=".35"/>
+                <stop style="stop-color:var(--tone-warm-a)" stop-opacity=".91"/><stop style="stop-color:var(--tone-warm-b)" offset=".5" stop-opacity=".66"/><stop style="stop-color:var(--tone-warm-c)" offset="1" stop-opacity=".35"/>
               </linearGradient>
               <linearGradient id="specGlass" x1="0" y1=".5" x2="1" y2=".62">
-                <stop stop-color="#c3acb1" stop-opacity=".9"/><stop stop-color="#fff2e3" offset="1" stop-opacity=".65"/>
+                <stop style="stop-color:var(--tone-glass-a)" stop-opacity=".9"/><stop style="stop-color:var(--tone-glass-b)" offset="1" stop-opacity=".65"/>
               </linearGradient>
               <filter id="cubeMaterialColor" x="-15%" y="-15%" width="130%" height="130%" color-interpolation-filters="sRGB">
                 <feColorMatrix type="matrix"/>
@@ -84,16 +84,16 @@
                 <feGaussianBlur stdDeviation=".32"/>
               </filter>
               <linearGradient id="cubeStrip7" x1="0" y1=".2" x2="1" y2=".5">
-                <stop stop-color="#dbd8dc" stop-opacity=".72"/><stop stop-color="#ecd6cc" offset=".52" stop-opacity=".69"/><stop stop-color="#e6a693" offset="1" stop-opacity=".57"/>
+                <stop style="stop-color:var(--tone-strip-a)" stop-opacity=".72"/><stop style="stop-color:var(--tone-strip-b)" offset=".52" stop-opacity=".69"/><stop style="stop-color:var(--tone-strip-c)" offset="1" stop-opacity=".57"/>
               </linearGradient>
               <linearGradient id="cubeCurve7" x1="0" x2="1">
-                <stop stop-color="#f8c0b0" stop-opacity=".7"/><stop class="body-hot" offset=".58" stop-opacity=".17"/><stop class="body-mid" offset="1" stop-opacity="0"/>
+                <stop style="stop-color:var(--tone-curve)" stop-opacity=".7"/><stop class="body-hot" offset=".58" stop-opacity=".17"/><stop class="body-mid" offset="1" stop-opacity="0"/>
               </linearGradient>
               <linearGradient id="smallGloss" x2=".55" y2=".89">
-                <stop stop-color="#ffdfcf" stop-opacity=".72"/><stop stop-color="#ffc1ad" offset=".48" stop-opacity=".42"/><stop stop-color="#e5b5b0" offset="1" stop-opacity="0"/>
+                <stop style="stop-color:var(--tone-gloss-a)" stop-opacity=".72"/><stop style="stop-color:var(--tone-gloss-b)" offset=".48" stop-opacity=".42"/><stop style="stop-color:var(--tone-gloss-c)" offset="1" stop-opacity="0"/>
               </linearGradient>
               <linearGradient id="seam" x2="0" y2="1">
-                <stop stop-color="#f4cdc7" stop-opacity=".67"/><stop stop-color="#840c17" offset=".45" stop-opacity=".68"/><stop stop-color="#f9dcdb" offset="1" stop-opacity=".30"/>
+                <stop style="stop-color:var(--tone-seam-a)" stop-opacity=".67"/><stop style="stop-color:var(--tone-seam)" offset=".45" stop-opacity=".68"/><stop style="stop-color:var(--tone-seam-c)" offset="1" stop-opacity=".30"/>
               </linearGradient>
             </defs>
             <g id="cubeDrawing"></g>
@@ -139,6 +139,27 @@
         </div>
         <label class="offset-field" title="С какой секунды брать 5-секундный фрагмент" data-i18n-title="jingleStartHint"><span data-i18n="jingleStart">Старт (с)</span> <input id="jingleStart" type="number" min="0" step="0.1" value="0"></label>
       </div>
+      </section>
+      <section class="panel-section">
+      <div class="panel-heading"><h2 data-i18n="typography">Шрифт заголовка</h2></div>
+      <label class="field"><span data-i18n="fontFamily">Шрифт</span> <select id="fontFamily"><option value="Russia" data-i18n="fontOriginal">Russia Bold (оригинал)</option></select></label>
+      <div class="type-grid">
+        <label class="field"><span data-i18n="fontWeight">Насыщенность</span> <select id="fontWeight">
+          <option value="400" data-i18n="weight400">Обычный</option>
+          <option value="500" data-i18n="weight500">Средний</option>
+          <option value="700" data-i18n="weight700" selected>Жирный</option>
+          <option value="900" data-i18n="weight900">Сверхжирный</option>
+        </select></label>
+        <label class="field"><span data-i18n="fontSpacing">Интервал, px</span> <input id="fontSpacing" type="number" min="-5" max="20" step="0.1" value="0.52"></label>
+        <label class="field"><span data-i18n="fontScale">Масштаб, %</span> <input id="fontScale" type="number" min="50" max="150" step="5" value="100"></label>
+        <label class="field"><span data-i18n="fontStroke">Обводка, px</span> <input id="fontStroke" type="number" min="0" max="4" step="0.2" value="0"></label>
+      </div>
+      <div class="file-control">
+        <input class="file-overlay" id="fontUpload" type="file" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2" aria-label="Загрузить свой шрифт" data-i18n-aria="uploadFont">
+        <label class="button" for="fontUpload" data-i18n="uploadFont">Загрузить свой шрифт</label>
+      </div>
+      <div id="fontList" class="font-list"></div>
+      <p class="font-hint" data-i18n="fontHint">TTF, OTF, WOFF или WOFF2 до 15 МБ. Шрифты хранятся только в этом браузере.</p>
       </section>
       <section class="panel-section">
       <h2 data-i18n="colors">Цвета</h2>

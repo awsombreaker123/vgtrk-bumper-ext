@@ -155,7 +155,7 @@ try {
     const jingleRegistry = vm.runInNewContext(`${await readFile(join(directory, 'jingles.js'), 'utf8')}\n({builtinJingles, defaultJingleId});`, {});
     const jingleId = input.jingle ?? jingleRegistry.defaultJingleId ?? 'rtr-classic';
     const jingleStart = Number.isFinite(Number(input.jingleStart)) && Number(input.jingleStart) >= 0 ? Number(input.jingleStart) : 0;
-    const hasSound = input.sound !== false && jingleId !== 'none';
+    const hasSound = jingleId !== 'none';
     let audioInputPath = null;
     if (hasSound) {
       if (jingleId === 'custom') {

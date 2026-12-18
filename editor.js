@@ -9,7 +9,15 @@ const defaults = Object.freeze({
   jingle: defaultJingleId, customAudio: '', customAudioName: '', jingleStart: 0,
   blue: '#0054d8', red: '#ce0820', textColor: '#ffffff', markColor: '#ffffff',
   backgroundColor: '#101e38', lightColor: '#437aff', sound: true,
+  fontFamily: 'Russia', customFont: null, fontWeight: 700, fontSpacing: 0.52, fontScale: 100, fontStroke: 0,
 });
+const fontWeights = [400, 500, 700, 900];
+const fontMimes = ['font/ttf', 'font/otf', 'font/woff', 'font/woff2'];
+const fontFamilyPattern = /^[a-zA-Z0-9_-]{1,48}$/;
+const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/;
+const maxFontBytes = 15 * 1024 * 1024;
+const maxFontBase64 = 21 * 1024 * 1024;
+const maxAudioDataUrl = 15 * 1024 * 1024;
 const colorKeys = ['blue', 'red', 'textColor', 'markColor', 'backgroundColor', 'lightColor'];
 const colorPattern = /^#[0-9a-f]{6}$/i;
 const stage = element('stage');
@@ -246,7 +254,40 @@ function palettesDelta(a,b) {
   return channels(a).map((value,index)=>value-channels(b)[index]);
 }
 
-function drawOpticalProfile(target, profiles, rows, step, tint, clearEdge, xCoordinates) {
+// Custom colours: rebuild a measured pixel from its luminance (plaque) or glow
+// intensity (bloom) instead of adding RGB offsets to the stock blue optics.
+const baseBlueLuma = .2126*0+.7152*84+.0722*216;
+function plaqueRecolor(targetHex) {
+  const target = hexToRgb(targetHex);
+  const targetLuma = (.2126*target[0]+.7152*target[1]+.0722*target[2])/255;
+  // Light panels keep the highlight shape without washing out to flat white.
+  const highlightGain = 1-.35*targetLuma;
+  return (c0, c1, c2, data, level) => {
+    const luma = .2126*c0+.7152*c1+.0722*c2;
+    if (luma <= baseBlueLuma) {
+      const shade = luma/baseBlueLuma;
+      data[level]=target[0]*shade; data[level+1]=target[1]*shade; data[level+2]=target[2]*shade;
+    } else {
+      const lift = Math.pow(Math.min(1,(luma-baseBlueLuma)/(255-baseBlueLuma)),1.1)*highlightGain;
+      data[level]=target[0]+(255-target[0])*lift;
+      data[level+1]=target[1]+(255-target[1])*lift;
+      data[level+2]=target[2]+(255-target[2])*lift;
+    }
+  };
+}
+function bloomRecolor(targetHex) {
+  const target = hexToRgb(targetHex);
+  return (c0, c1, c2, data, level) => {
+    const peak = Math.max(c0,c1,c2)/255;
+    const whiteCore = Math.min(c0,c1,c2)/255;
+    for (let channel=0; channel<3; channel++) {
+      const glow = target[channel]*peak;
+      data[level+channel] = Math.max(0,Math.min(255,glow+(255-glow)*whiteCore));
+    }
+  };
+}
+
+function drawOpticalProfile(target, profiles, rows, step, tint, clearEdge, xCoordinates, recolor = null) {
   const {width,height,data} = target;
   const xScale = (profiles[0].length-1)/(width-1);
   let y0 = 0;
@@ -268,10 +309,13 @@ function drawOpticalProfile(target, profiles, rows, step, tint, clearEdge, xCoor
       const c0=(top[left][0]*(1-t)+top[left+1][0]*t)*(1-yBlend)+(bottom[left][0]*(1-t)+bottom[left+1][0]*t)*yBlend;
       const c1=(top[left][1]*(1-t)+top[left+1][1]*t)*(1-yBlend)+(bottom[left][1]*(1-t)+bottom[left+1][1]*t)*yBlend;
       const c2=(top[left][2]*(1-t)+top[left+1][2]*t)*(1-yBlend)+(bottom[left][2]*(1-t)+bottom[left+1][2]*t)*yBlend;
-      const material = clearEdge ? 0 : 1-Math.min(c0,c1,c2)/255;
-      data[level]=c0+tint[0]*(clearEdge ? c0/255 : material);
-      data[level+1]=c1+tint[1]*(clearEdge ? c1/255 : material);
-      data[level+2]=c2+tint[2]*(clearEdge ? c2/255 : material);
+      if (recolor) recolor(c0,c1,c2,data,level);
+      else {
+        const material = clearEdge ? 0 : 1-Math.min(c0,c1,c2)/255;
+        data[level]=c0+tint[0]*(clearEdge ? c0/255 : material);
+        data[level+1]=c1+tint[1]*(clearEdge ? c1/255 : material);
+        data[level+2]=c2+tint[2]*(clearEdge ? c2/255 : material);
+      }
       data[level+3]=clearEdge ? Math.round(255*Math.min(1,(offset+1)/3,(height-y)/4)) : 255;
     }
   }
@@ -281,7 +325,8 @@ function drawLogoLights(index) {
   const at = index-firstRevealFrame;
   bloomSurface.hidden = at<0;
   if (at<0) return;
-  drawOpticalProfile(plaquePixels,blueLightProfiles[at],blueLightRows,1,palettesDelta(current.blue,defaults.blue),false);
+  drawOpticalProfile(plaquePixels,blueLightProfiles[at],blueLightRows,1,palettesDelta(current.blue,defaults.blue),false,undefined,
+    current.blue === defaults.blue ? null : plaqueRecolor(current.blue));
   plaqueLight.putImageData(plaquePixels,0,0);
   const [originalLeft,,originalRed] = revealPose(index,referencePlaqueWidth);
   const [left,,red] = revealPose(index);
@@ -292,7 +337,8 @@ function drawLogoLights(index) {
       : originalLeft+(x-left)*(originalRed-originalLeft)/(red-left);
     return (original-230)*sourceScale;
   });
-  drawOpticalProfile(bloomPixels,bloomProfiles[at],bloomLightRows,2,palettesDelta(current.lightColor,defaults.lightColor),true,xCoordinates);
+  drawOpticalProfile(bloomPixels,bloomProfiles[at],bloomLightRows,2,palettesDelta(current.lightColor,defaults.lightColor),true,xCoordinates,
+    current.lightColor === defaults.lightColor ? null : bloomRecolor(current.lightColor));
   bloomContext.putImageData(bloomPixels,0,0);
 }
 
@@ -305,7 +351,7 @@ function renderFrame(index) {
   drawParticles(frame);
   const blur = rotationBlur[frame-firstCameraFrame];
   cubeVolume.style.filter = blur ? `blur(${blur}px)` : '';
-  drawCube(cube,frame,current.red===defaults.red);
+  drawCube(cube,frame,current.red===defaults.red,current.red);
   drawLetters(frame);
   plaqueCrop.hidden = frame < firstRevealFrame;
   if (!plaqueCrop.hidden) {
@@ -335,7 +381,7 @@ function checkSvg(source) {
   const root = doc.documentElement;
   if (root.localName !== 'svg' || doc.querySelector('parsererror')) throw new InterfaceError('invalidSvg');
   if (!root.hasAttribute('xmlns')) root.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  const viewBox = root.getAttribute('viewBox')?.trim().split(/[ ,]+/).map(Number);
+  const viewBox = root.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number);
   if (!viewBox || viewBox.length !== 4 || viewBox.some((part) => !Number.isFinite(part)) || viewBox[2] <= 0 || viewBox[3] <= 0) {
     const width = parseSvgLength(root.getAttribute('width'));
     const height = parseSvgLength(root.getAttribute('height'));
@@ -367,7 +413,8 @@ function validate(input) {
     next.jingle = input.jingle;
   }
   if (input.customAudio != null && input.customAudio !== '') {
-    if (typeof input.customAudio !== 'string' || !/^data:(?:audio\/[a-z0-9.+-]+|application\/ogg);base64,/i.test(input.customAudio)) {
+    if (typeof input.customAudio !== 'string' || input.customAudio.length > maxAudioDataUrl) throw new InterfaceError('audioUploadLimit');
+    if (!/^data:(?:audio\/[a-z0-9.+-]+|application\/ogg);base64,/i.test(input.customAudio)) {
       throw new InterfaceError('audioReadFailed');
     }
     next.customAudio = input.customAudio;
@@ -387,12 +434,68 @@ function validate(input) {
   if (input.customSvg) next.customSvg = checkSvg(input.customSvg);
   if (next.logo === 'custom' && !next.customSvg) throw new InterfaceError('missingSvg');
   if (typeof input.sound === 'boolean') next.sound = input.sound;
+  if (input.customFont != null) {
+    const font = input.customFont;
+    if (typeof font !== 'object' || Array.isArray(font)
+      || typeof font.family !== 'string' || !fontFamilyPattern.test(font.family)
+      || !fontMimes.includes(font.mime)
+      || typeof font.data !== 'string' || font.data.length > maxFontBase64 || !base64Pattern.test(font.data)) {
+      throw new InterfaceError('invalidFontSettings');
+    }
+    next.customFont = {family: font.family, name: String(font.name ?? font.family).slice(0, 80), mime: font.mime, data: font.data};
+  }
+  if (input.fontFamily != null) {
+    if (input.fontFamily !== 'Russia' && input.fontFamily !== next.customFont?.family) throw new InterfaceError('invalidFontSettings');
+    next.fontFamily = input.fontFamily;
+  } else if (next.customFont) next.fontFamily = next.customFont.family;
+  if (next.fontFamily === 'Russia') next.customFont = null;
+  const fontNumber = (key, min, max) => {
+    if (input[key] == null || input[key] === '') return;
+    const value = Number(input[key]);
+    if (!Number.isFinite(value) || value < min || value > max) throw new InterfaceError('invalidFontSettings');
+    next[key] = value;
+  };
+  fontNumber('fontSpacing', -5, 20);
+  fontNumber('fontScale', 50, 150);
+  fontNumber('fontStroke', 0, 4);
+  if (input.fontWeight != null) {
+    const weight = Number(input.fontWeight);
+    if (!fontWeights.includes(weight)) throw new InterfaceError('invalidFontSettings');
+    next.fontWeight = weight;
+  }
   return next;
 }
 
 const textMeasure = document.createElement('canvas').getContext('2d');
 const maxPlaqueWidth = 867;
+function defaultTitleFont(settings = current) {
+  return settings.fontFamily === defaults.fontFamily && settings.fontWeight === defaults.fontWeight
+    && settings.fontSpacing === defaults.fontSpacing && settings.fontScale === defaults.fontScale
+    && settings.fontStroke === defaults.fontStroke;
+}
+function standardWordmark(settings = current) {
+  return settings.title === defaults.title && defaultTitleFont(settings);
+}
+function applyTitleFont() {
+  if (defaultTitleFont()) {
+    for (const property of ['font-family', 'font-weight', 'letter-spacing', '-webkit-text-stroke', 'paint-order']) {
+      wordmark.style.removeProperty(property);
+    }
+    return;
+  }
+  wordmark.style.fontFamily = current.fontFamily === 'Russia' ? 'Russia' : `"${current.fontFamily}", Russia, sans-serif`;
+  wordmark.style.fontWeight = String(current.fontWeight);
+  wordmark.style.letterSpacing = `${current.fontSpacing}px`;
+  if (current.fontStroke > 0) {
+    wordmark.style.setProperty('-webkit-text-stroke', `${current.fontStroke}px #000000`);
+    wordmark.style.setProperty('paint-order', 'stroke fill');
+  } else {
+    wordmark.style.removeProperty('-webkit-text-stroke');
+    wordmark.style.removeProperty('paint-order');
+  }
+}
 function fitWordmark() {
+  if (!defaultTitleFont()) return fitCustomWordmark();
   textMeasure.font = '700 29px Russia';
   textMeasure.letterSpacing = '.522px';
   const reference = textMeasure.measureText(defaults.title);
@@ -422,6 +525,49 @@ function fitWordmark() {
   plaqueWidth = current.title === defaults.title ? referencePlaqueWidth : rawPlaqueWidth;
   stage.style.setProperty('--plaque-width', `${plaqueWidth}px`);
   wordmark.style.setProperty('--ink-left', `${leftPadding+metrics.actualBoundingBoxLeft*scaleX}px`);
+  wordmark.style.transform = `translateY(calc(-50% + ${verticalOffset}px)) scale(${scaleX}, ${scaleY})`;
+}
+
+// Same plate geometry as fitWordmark(), measured with the selected face and parameters.
+function fitCustomWordmark() {
+  textMeasure.font = '700 29px Russia';
+  textMeasure.letterSpacing = '.522px';
+  const reference = textMeasure.measureText(defaults.title);
+  const style = getComputedStyle(wordmark);
+  const size = parseFloat(style.fontSize) || 29;
+  textMeasure.font = `${style.fontStyle || 'normal'} ${current.fontWeight} ${size}px ${style.fontFamily || 'Russia'}`;
+  textMeasure.letterSpacing = `${current.fontSpacing}px`;
+  const metrics = textMeasure.measureText(current.title || ' ');
+  const stroke = current.fontStroke;
+  const leftPadding = 12.675;
+  const rightPadding = 12.674;
+  const referenceInk = referencePlaqueWidth-leftPadding-rightPadding;
+  const referenceScaleX = referenceInk / Math.max(1,reference.actualBoundingBoxLeft+reference.actualBoundingBoxRight);
+  const referenceScaleY = 22.488 / Math.max(1,reference.actualBoundingBoxAscent+reference.actualBoundingBoxDescent);
+  const ascent = Number(metrics.actualBoundingBoxAscent) || size*.72;
+  const descent = Number(metrics.actualBoundingBoxDescent) || size*.2;
+  const targetInkHeight = 22.488 * (current.fontScale / 100);
+  let scaleY = targetInkHeight / Math.max(1, ascent+descent+stroke);
+  let scaleX = scaleY * referenceScaleX / referenceScaleY;
+  let inkWidth = Math.max(0,metrics.actualBoundingBoxLeft+metrics.actualBoundingBoxRight+stroke)*scaleX;
+  const fontAscent = Number(metrics.fontBoundingBoxAscent) || size*.8;
+  const fontDescent = Number(metrics.fontBoundingBoxDescent) || size*.2;
+  const textBaseline = (size+fontAscent-fontDescent)/2;
+  const inkCenter = textBaseline+(descent-ascent)/2;
+  let rawPlaqueWidth = leftPadding+inkWidth+rightPadding;
+  if (current.compressText && rawPlaqueWidth > maxPlaqueWidth) {
+    const maxInk = maxPlaqueWidth - leftPadding - rightPadding;
+    const fitRatio = maxInk / Math.max(1, inkWidth);
+    const condense = Math.max(0.65, fitRatio);
+    scaleX *= fitRatio;
+    scaleY *= fitRatio / condense;
+    inkWidth = maxInk;
+    rawPlaqueWidth = maxPlaqueWidth;
+  }
+  const verticalOffset = scaleY*(14.5-inkCenter);
+  plaqueWidth = rawPlaqueWidth;
+  stage.style.setProperty('--plaque-width', `${plaqueWidth}px`);
+  wordmark.style.setProperty('--ink-left', `${leftPadding+(metrics.actualBoundingBoxLeft+stroke/2)*scaleX}px`);
   wordmark.style.transform = `translateY(calc(-50% + ${verticalOffset}px)) scale(${scaleX}, ${scaleY})`;
 }
 
@@ -491,9 +637,16 @@ function updateAppearance() {
   stage.style.setProperty('--cube-hot', isDefaultRed ? '#f01213' : `color-mix(in srgb,${current.red},#fff 21%)`);
   stage.style.setProperty('--cube-deep', isDefaultRed ? '#67060c' : `color-mix(in srgb,${current.red},#10040b 62%)`);
   stage.style.setProperty('--text', current.textColor);
+  stage.classList.toggle('custom-blue', current.blue !== defaults.blue);
+  const tones = isDefaultRed ? null : cubeToneVariables(current.red);
+  for (const name of Object.keys(cubeToneDefaults)) {
+    if (tones) stage.style.setProperty(name, tones[name]);
+    else stage.style.removeProperty(name);
+  }
   element('backgroundTint').style.opacity = 0;
   wordmark.textContent = current.title;
-  wordmark.parentElement.classList.toggle('has-standard-wordmark', current.title === defaults.title);
+  wordmark.parentElement.classList.toggle('has-standard-wordmark', standardWordmark());
+  applyTitleFont();
   wordmark.style.transform = 'none';
   fitWordmark();
   renderFrame(frame);
@@ -518,9 +671,29 @@ function updateAppearance() {
   return outlineReady;
 }
 
-function setSettings(props) {
-  current = validate(props);
+const loadedFontFaces = new Map();
+async function loadCustomFont(font) {
+  const key = `${font.family}:${font.data.length}`;
+  if (!loadedFontFaces.has(key)) {
+    const face = new FontFace(font.family, `url("data:${font.mime};base64,${font.data}")`, {weight: '100 900'});
+    loadedFontFaces.set(key, face.load().then(() => { document.fonts.add(face); return face; }));
+  }
+  try { await loadedFontFaces.get(key); }
+  catch (error) {
+    loadedFontFaces.delete(key);
+    console.warn('Custom font could not be loaded', error);
+    throw new InterfaceError('customFontFailed');
+  }
+  await document.fonts.load(`${'normal'} 700 29px "${font.family}"`, ' ').catch(() => {});
+}
+
+async function setSettings(props) {
+  const next = validate(props);
+  if (next.customFont) await loadCustomFont(next.customFont);
+  current = next;
+  rememberFont(current.customFont);
   for (const key of ['title', 'logo', ...colorKeys]) element(key).value = current[key];
+  syncFontControls();
   element('compressText').checked = current.compressText;
   element('jingleStart').value = String(current.jingleStart);
   element('sound').checked = current.sound;
@@ -645,8 +818,8 @@ element('uploadAudio').addEventListener('change', async (event) => {
     if (!/^data:(?:audio\/[a-z0-9.+-]+|application\/ogg);base64,/i.test(dataUrl)) {
       throw new InterfaceError('audioReadFailed');
     }
-    clearDownload();
     await setSettings({...current, jingle: 'custom', customAudio: dataUrl, customAudioName: file.name, jingleStart: 0});
+    clearDownload();
     uiStatus('status', 'uploaded', file.name);
   } catch (error) { uiErrorStatus('status', error, 'audioReadFailed'); }
   event.target.value = '';
@@ -656,8 +829,8 @@ element('upload').addEventListener('change', async (event) => {
   if (!file) return;
   try {
     if (file.size > 400000) throw new InterfaceError('uploadLimit');
-    clearDownload();
     await setSettings({...current, customSvg: await file.text(), logo:'custom'});
+    clearDownload();
     uiStatus('status', 'uploaded', file.name);
   } catch (error) { uiErrorStatus('status', error, 'svgReadFailed'); }
   event.target.value = '';
@@ -674,8 +847,8 @@ element('open').addEventListener('change', async (event) => {
   const file = event.target.files[0];
   if (!file) return;
   try {
-    clearDownload();
     await setSettings(JSON.parse(await file.text()));
+    clearDownload();
     uiStatus('status', 'settingsLoaded');
   }
   catch (error) { uiErrorStatus('status', error, 'invalidSettings'); }
@@ -685,6 +858,163 @@ element('reset').addEventListener('click', () => {
   clearDownload();
   setSettings(defaults);
   uiStatus('status', 'settingsReset');
+});
+
+// Title font library: uploaded faces stay in this browser's IndexedDB. Storage
+// failures (private mode, file://, headless) only disable persistence.
+let fontLibrary = [];
+const fontDb = new Promise((resolve, reject) => {
+  try {
+    const request = indexedDB.open('vgtrk-font-library', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('fonts', {keyPath: 'family'});
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  } catch (error) { reject(error); }
+});
+fontDb.catch(() => {});
+async function fontStore(mode, action) {
+  try {
+    const db = await fontDb;
+    return await new Promise((resolve, reject) => {
+      const request = action(db.transaction('fonts', mode).objectStore('fonts'));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  } catch (error) {
+    console.warn('Font library unavailable', error);
+    return undefined;
+  }
+}
+function rememberFont(font) {
+  if (!font || fontLibrary.some(entry => entry.family === font.family)) return;
+  fontLibrary.push({...font});
+  fontStore('readwrite', store => store.put({...font}));
+  refreshFontList();
+}
+function syncFontControls() {
+  element('fontFamily').value = current.fontFamily;
+  element('fontWeight').value = String(current.fontWeight);
+  element('fontSpacing').value = String(current.fontSpacing);
+  element('fontScale').value = String(current.fontScale);
+  element('fontStroke').value = String(current.fontStroke);
+}
+function refreshFontList() {
+  const select = element('fontFamily');
+  const list = element('fontList');
+  select.querySelectorAll('option[data-custom]').forEach(option => option.remove());
+  list.replaceChildren();
+  for (const font of fontLibrary) {
+    const option = new Option(font.name, font.family);
+    option.dataset.custom = '';
+    select.add(option);
+    const row = document.createElement('div');
+    row.className = 'font-row';
+    const meta = document.createElement('div');
+    meta.className = 'font-meta';
+    const name = document.createElement('span');
+    name.className = 'font-name';
+    name.textContent = font.name;
+    const sample = document.createElement('span');
+    sample.className = 'font-sample';
+    sample.style.fontFamily = `"${font.family}", sans-serif`;
+    sample.textContent = uiText('fontSample');
+    meta.append(name, sample);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.title = uiText('deleteFont');
+    remove.setAttribute('aria-label', `${uiText('deleteFont')}: ${font.name}`);
+    remove.addEventListener('click', async () => {
+      fontLibrary = fontLibrary.filter(entry => entry.family !== font.family);
+      await fontStore('readwrite', store => store.delete(font.family));
+      if (current.fontFamily === font.family) {
+        await setSettings({...current, fontFamily: 'Russia', customFont: null});
+        clearDownload();
+      }
+      refreshFontList();
+    });
+    row.append(meta, remove);
+    list.append(row);
+  }
+  if (current) select.value = current.fontFamily;
+}
+document.addEventListener('interface-language', () => { if (fontLibrary.length) refreshFontList(); });
+if (!exporting) {
+  fontStore('readonly', store => store.getAll()).then(async fonts => {
+    if (!Array.isArray(fonts)) return;
+    for (const font of fonts) {
+      if (!font || !fontFamilyPattern.test(font.family) || !fontMimes.includes(font.mime) || typeof font.data !== 'string') continue;
+      if (fontLibrary.some(entry => entry.family === font.family)) continue;
+      fontLibrary.push({family: font.family, name: String(font.name || font.family).slice(0, 80), mime: font.mime, data: font.data});
+      loadCustomFont(font).catch(() => {});
+    }
+    refreshFontList();
+  });
+}
+
+function fontSignature(bytes) {
+  const tag = String.fromCharCode(...bytes.subarray(0, 4));
+  if (tag === 'wOFF') return 'font/woff';
+  if (tag === 'wOF2') return 'font/woff2';
+  if (tag === 'OTTO') return 'font/otf';
+  if (tag === '\x00\x01\x00\x00' || tag === 'true') return 'font/ttf';
+  return '';
+}
+function bytesToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(binary);
+}
+element('fontUpload').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size > maxFontBytes || !/\.(?:ttf|otf|woff2?)$/i.test(file.name)) throw new InterfaceError('fontUploadLimit');
+    let buffer;
+    try { buffer = await file.arrayBuffer(); } catch { throw new InterfaceError('fontReadFailed'); }
+    const mime = fontSignature(new Uint8Array(buffer));
+    if (!mime) throw new InterfaceError('invalidFont');
+    const family = `UserFont-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const name = file.name.replace(/\.[^.]+$/, '').slice(0, 80) || family;
+    const font = {family, name, mime, data: bytesToBase64(buffer)};
+    await setSettings({...current, fontFamily: family, customFont: font});
+    clearDownload();
+    uiStatus('status', 'fontLoaded', name);
+  } catch (error) { uiErrorStatus('status', error, 'fontReadFailed'); }
+  event.target.value = '';
+});
+element('fontFamily').addEventListener('change', async (event) => {
+  const family = event.target.value;
+  const font = family === 'Russia' ? null : fontLibrary.find(entry => entry.family === family);
+  try {
+    await setSettings({...current, fontFamily: font ? family : 'Russia', customFont: font ?? null});
+    clearDownload();
+  } catch (error) {
+    uiErrorStatus('status', error, 'customFontFailed');
+    syncFontControls();
+  }
+});
+for (const key of ['fontWeight', 'fontSpacing', 'fontScale', 'fontStroke']) {
+  element(key).addEventListener('change', async (event) => {
+    try {
+      await setSettings({...current, [key]: Number(event.target.value)});
+      clearDownload();
+    } catch (error) {
+      uiErrorStatus('status', error, 'invalidFontSettings');
+      syncFontControls();
+    }
+  });
+}
+
+// Metadata may arrive after play()/seek(): apply jingleStart + frame/fps once it does.
+audio.addEventListener('loadedmetadata', () => {
+  if (!loadedAudioSource || current.jingle === 'none') return;
+  const targetTime = Math.max(0, current.jingleStart + frame / fps);
+  if (!running && Math.abs(audio.currentTime - targetTime) < 1 / fps) return;
+  if (syncAudioPosition() && running && audio.paused) audio.play().catch(() => {});
 });
 
 const exportButton = element('exportVideo');
